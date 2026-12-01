@@ -1,4 +1,5 @@
 const express = require("express");
+const { WEB_STAT } = require("../controllers/webStatController");
 const { verifyBearerToken } = require("../middleware/authMiddleware");
 const { internalOnly } = require("../middleware/ipAllow");
 const upload = require('../middleware/editor');
@@ -482,6 +483,26 @@ router.post("/POST_DETAIL", async (req, res, next) => {
 })
 //#############################################################
 //#####               SEO POST 상세정보 End                #####
+//#############################################################
+//〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓
+
+//〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓
+//#############################################################
+//#####            홈페이지 접속 통계 수집 Start            #####
+//#############################################################
+/* 공개 사이트가 페이지 진입·체류·이탈을 보내는 곳. 로그인 없이 받는다.
+   본문이 text/plain 으로 온다 - sendBeacon 이 CORS 사전요청을 못 해서
+   application/json 으로 받으면 이탈 신호가 통째로 유실되기 때문이다.
+   (전역 express.json 은 text/plain 을 건드리지 않으므로 여기서 따로 읽는다) */
+router.post("/WEB_STAT", express.text({ type: "text/plain", limit: "16kb" }), async (req, res, next) => {
+  try {
+    await WEB_STAT(req, res);
+  } catch (error) {
+    next(error);
+  }
+})
+//#############################################################
+//#####             홈페이지 접속 통계 수집 End             #####
 //#############################################################
 //〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓
 
