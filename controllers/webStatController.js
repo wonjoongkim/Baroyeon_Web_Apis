@@ -28,6 +28,7 @@
 const sql = require("mssql");
 const { executeQuery } = require("../server/database");
 const { logQueryError } = require("../utils/logError");
+const { stripPort } = require("../middleware/clientIp");
 
 /* ── 걸러낼 대상 ─────────────────────────────────────────────────────────── */
 
@@ -49,7 +50,9 @@ const EXCLUDE_IPS = String(process.env.WEB_STAT_EXCLUDE_IPS || "")
 
 const clientIp = (req) => {
   // trust proxy 설정에 따라 express 가 이미 실제 접속 IP를 골라 둔다.
-  const ip = String(req.ip || "").replace(/^::ffff:/, "");
+  // IIS(ARR) 가 "121.78.104.108:57401" 처럼 포트를 붙여 넘긴다(2026-12-01 확인).
+  // web.js 의 installClientIp 가 req.ip 에서 이미 떼지만, 사내 IP 제외가 걸리지 않으면 안 되므로 여기서도 한 번 더 뗀다.
+  const ip = stripPort(String(req.ip || "")).replace(/^::ffff:/, "");
   return ip.slice(0, 45);
 };
 
@@ -80,11 +83,27 @@ const DEVICES = ["pc", "mobile", "tablet"];
 
 const oneOf = (v, list, def) => (list.includes(String(v)) ? String(v) : def);
 
+/* 통계 경로에 남길 주소 값 - 경로별 허용 이름만(브라우저 src/utils/webStat.js 의 KEEP_QUERY_BY_PATH 와 같은 목록. 바꾸면 둘 다 고친다).
+   러브 테스트 [시작하기] 버튼(?test=noble 등)을 구분해 보려는 것이다. 허용하지 않은 값·형식이 다른 값은 버린다 */
+const KEEP_QUERY_BY_PATH = { "/events/lovetest": ["test", "step"] };   // step = 테스트 창 안의 단계
+const QUERY_VALUE_OK = /^[A-Za-z0-9_-]{1,30}$/;
+
 /** 통계 키로 쓸 경로. 브라우저에서도 맞추지만 서버에서 한 번 더 고정한다. */
 const normPath = (v) => {
-  let p = String(v || "/").split("?")[0].split("#")[0].toLowerCase();
+  const raw = String(v || "/");
+  const [pathPart, queryPart = ""] = raw.split("#")[0].split(/\?(.*)/s);
+  let p = String(pathPart || "/").toLowerCase();
   if (p[0] !== "/") p = `/${p}`;
   if (p.length > 1) p = p.replace(/\/+$/, "") || "/";
+  const keep = KEEP_QUERY_BY_PATH[p];
+  if (keep && queryPart) {
+    const sp = new URLSearchParams(queryPart);
+    const parts = keep
+      .map((k) => [k, sp.get(k)])
+      .filter(([, val]) => val && QUERY_VALUE_OK.test(val))
+      .map(([k, val]) => `${k}=${val.toLowerCase()}`);
+    if (parts.length) p = `${p}?${parts.join("&")}`;
+  }
   return p.slice(0, 300);
 };
 

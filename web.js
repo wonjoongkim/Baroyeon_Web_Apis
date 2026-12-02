@@ -16,6 +16,8 @@ try {
 
 const app = express();
 app.disable('x-powered-by');
+// req.ip 에서 포트를 뗀다(IIS ARR 가 "IP:포트" 로 넘긴다) - 요청 제한·사내 IP 허용·통계가 모두 이 값을 쓴다
+require('./middleware/clientIp').installClientIp(app, express);
 const PORT = process.env.PORT || 8585;
 
 // HTTPS Termination(프록시) 환경이면 권장
