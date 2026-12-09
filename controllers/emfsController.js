@@ -1092,7 +1092,7 @@ const EMFS_APP1 = async (req, res) => {
 
     // 안전한 구조분해
     const {
-      Addr_Domicile_1, Addr_Domicile_2, Addr_Domicile_3, Addr_Home_1, Addr_Home_2, Addr_Home_3, Ancestral, Army, Army_Etc, 
+      Addr_Domicile_1, Addr_Domicile_2, Addr_Domicile_3, Addr_Home_1, Addr_Home_2, Addr_Home_3, Addr_Office_1, Addr_Office_2, Addr_Office_3, Ancestral, Army, Army_Etc, 
       BirthDay, BirthMonth, BirthType, BirthYear, Blood, Blood_Etc, Drinking, Email_1, Email_2, Glasses, Height_Txt, Live_Together,
       Gender, Married, Country,
       Problem_Chk, Religion, Religion_Str, Smoking, Tel_Etc_A1, Tel_Etc_A2, Tel_Etc_A3, Tel_Etc_B1, Tel_Etc_B2, Tel_Etc_B3,
@@ -1102,6 +1102,7 @@ const EMFS_APP1 = async (req, res) => {
     // 지역코드 매핑 (올바른 소스 사용)
     const Addr_Domicile = mapCityCode(Addr_Domicile_2);
     const Addr_Home = mapCityCode(Addr_Home_2);
+    const Addr_Office = mapCityCode(Addr_Office_2);   // 직장주소 지역코드
     
     // 파생값 합성
     const birthday = buildBirthday(BirthYear, BirthMonth, BirthDay);
@@ -1134,6 +1135,10 @@ const EMFS_APP1 = async (req, res) => {
             post_home         = @Post_Home,
             addr_home1        = @Addr_Home_1,
             addr_home2        = @Addr_Home_2,
+            addr_office       = @Addr_Office,
+            post_office       = @Post_Office,
+            addr_office1      = @Addr_Office1,
+            addr_office2      = @Addr_Office2,
             ancestral         = @Ancestral,
             army              = @Army,
             army_Etc          = @Army_Etc,
@@ -1165,6 +1170,7 @@ const EMFS_APP1 = async (req, res) => {
         appID,
         addr_domicile, post_domicile, addr_domicile1, addr_domicile2,
         addr_home, post_home, addr_home1, addr_home2,
+        addr_office, post_office, addr_office1, addr_office2,
         ancestral,
         army, army_Etc,
         birthday, birth_type, blood, blood_Etc,
@@ -1177,6 +1183,7 @@ const EMFS_APP1 = async (req, res) => {
         @EMFS_APPID,
         @Addr_Domicile, @Post_Domicile, @Addr_Domicile1, @Addr_Domicile2,
         @Addr_Home, @Post_Home, @Addr_Home_1, @Addr_Home_2,
+        @Addr_Office, @Post_Office, @Addr_Office1, @Addr_Office2,
         @Ancestral,
         @Army, @Army_Etc,
         @Birthday, @BirthType, @Blood, @Blood_Etc,
@@ -1200,6 +1207,10 @@ const EMFS_APP1 = async (req, res) => {
       { name: 'Post_Home',          type: sql.VarChar,  value: Addr_Home_1 ?? null },
       { name: 'Addr_Home_1',        type: sql.VarChar,  value: Addr_Home_2 ?? null },
       { name: 'Addr_Home_2',        type: sql.VarChar,  value: Addr_Home_3 ?? null },
+      { name: 'Addr_Office',        type: sql.VarChar,  value: Addr_Office ?? null },
+      { name: 'Post_Office',        type: sql.VarChar,  value: Addr_Office_1 ?? null },
+      { name: 'Addr_Office1',       type: sql.VarChar,  value: Addr_Office_2 ?? null },
+      { name: 'Addr_Office2',       type: sql.VarChar,  value: Addr_Office_3 ?? null },
       { name: 'Ancestral',          type: sql.VarChar,  value: Ancestral ?? null },
       { name: 'Army',               type: sql.VarChar,  value: Army ?? null },
       { name: 'Army_Etc',           type: sql.VarChar,  value: Army_Etc ?? null },
@@ -1283,7 +1294,7 @@ const EMFS_APP1_SEL = async (req, res) => {
 
     const Query = `
       SELECT
-        A.Addr_Domicile, A.Post_Domicile, A.Addr_Domicile1, A.Addr_Domicile2, A.Addr_Home, A.Post_Home, A.Addr_Home1, A.Addr_Home2,
+        A.Addr_Domicile, A.Post_Domicile, A.Addr_Domicile1, A.Addr_Domicile2, A.Addr_Home, A.Post_Home, A.Addr_Home1, A.Addr_Home2, A.Post_Office, A.Addr_Office1, A.Addr_Office2,
         A.Ancestral, A.Army, A.Army_Etc, A.Birthday, A.Birth_type, B.Jumin1, A.Blood, A.Blood_Etc, A.Drinking, A.Email, A.Glasses, 
         A.Height_Txt, A.Live_Together, A.Problem_Chk, A.Religion, A.Religion_Str, A.Smoking, 
         A.Tel_Etc_A, A.Tel_Etc_B, A.Tel_Hand, A.Tel_Etc_C, A.Tel_Hope_Mem, A.Tel_Hope_Mem_Etc, A.Weight_Txt,
@@ -2685,7 +2696,6 @@ const EMFS_APP6 = async (req, res) => {
           my_Str5				    = @My_Str5,
           my_interest1		  = @My_Interest1,
           my_interest2		  = @My_Interest2,
-          my_interest4		  = @My_Interest4,
           my_interest5		  = @My_Interest5,
           my_interest5_etc	= @My_Interest5_Etc,
           my_interest7_etc	= @My_Interest7_Etc,
@@ -2703,7 +2713,7 @@ const EMFS_APP6 = async (req, res) => {
       ) VALUES  (
         @EMFS_APPID,
         @My_Str1, @My_Str2, @My_Str3, @My_Str4, @My_Str5,
-        @My_Interest1, @My_Interest2, @My_Interest4, @My_Interest5,
+        @My_Interest1, @My_Interest2, NULL, @My_Interest5,
         @My_Interest5_Etc, @My_Interest7_Etc, @My_Interest8_Etc, @My_Interest9_Etc
       );
     `;
@@ -2815,6 +2825,47 @@ const EMFS_APP6_SEL = async (req, res) => {
 //####                  사진등록 등록 Start                 ####
 //#############################################################
 //〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓〓
+
+// 사진 공개 동의("더 나은 매칭을 위해 매칭 대상자에게 사진 공개를 동의한다 / 동의하지 않는다").
+// 레거시(appForm06.asp)가 쓰던 APPMEMBERPROFILE3.my_interest4 (1 = 동의한다 / 2 = 동의하지 않는다)를 그대로 쓴다.
+// 정회원은 cust_mem_profile3.my_interest4 에도 같이 저장한다. (화면 값: 'Y' = 1, 'N' = 2)
+const normPhotoAgree = (v) => { const s = String(v ?? '').trim().toUpperCase(); return s === 'Y' || s === '1' ? 'Y' : (s === 'N' || s === '2' ? 'N' : null); };
+const savePhotoAgree = async (appId, v, custUId) => {
+  const val = normPhotoAgree(v);
+  if (!val) return;
+  const code = val === 'Y' ? 1 : 2;
+  if (appId && String(appId) !== '0') {
+    try {
+      await executeQuery(
+        `UPDATE [baroyeon_crm].[dbo].[APPMEMBERPROFILE3] SET my_interest4 = @V WHERE appID = @EMFS_APPID;`,
+        [{ name: 'V', type: sql.Int, value: code }, { name: 'EMFS_APPID', type: sql.VarChar, value: String(appId) }]
+      );
+    } catch (e) { console.warn('[PHOTO_AGREE] 준회원 저장 실패:', e?.message); }
+  }
+  const cu = parseInt(custUId, 10);
+  if (cu) {
+    try {
+      await executeQuery(
+        `UPDATE [baroyeon_crm].[dbo].[cust_mem_profile3] SET my_interest4 = @V WHERE uid = @Cust_UId;`,
+        [{ name: 'V', type: sql.Int, value: code }, { name: 'Cust_UId', type: sql.Int, value: cu }]
+      );
+    } catch (e) { console.warn('[PHOTO_AGREE] 정회원 저장 실패:', e?.message); }
+  }
+};
+const readPhotoAgree = async (appId, custUId) => {
+  const pick = (r) => { const rows = Array.isArray(r?.recordset) ? r.recordset : (Array.isArray(r) ? r : []); return normPhotoAgree(rows[0]?.my_interest4) || ''; };
+  const cu = parseInt(custUId, 10);
+  if (cu) {
+    try {
+      const v = pick(await executeQuery(`SELECT my_interest4 FROM [baroyeon_crm].[dbo].[cust_mem_profile3] WHERE uid = @Cust_UId;`, [{ name: 'Cust_UId', type: sql.Int, value: cu }]));
+      if (v) return v;
+    } catch (e) { console.warn('[PHOTO_AGREE] 정회원 조회 실패:', e?.message); }
+  }
+  try {
+    return pick(await executeQuery(`SELECT my_interest4 FROM [baroyeon_crm].[dbo].[APPMEMBERPROFILE3] WHERE appID = @EMFS_APPID;`, [{ name: 'EMFS_APPID', type: sql.VarChar, value: String(appId) }]));
+  } catch (e) { console.warn('[PHOTO_AGREE] 준회원 조회 실패:', e?.message); return ''; }
+};
+
 const EMFS_APP7 = async (req, res) => {
   try {
     let { EMFS_APPID, EMFS_FILE, EMFS_ITEMSCONTAINER } = req.body;
@@ -2898,6 +2949,9 @@ const EMFS_APP7 = async (req, res) => {
       throw inner;
     }
 
+    // 사진 공개 동의
+    await savePhotoAgree(EMFS_APPID, EMFS_ITEMSCONTAINER?.Photo_Agree, req.body?.EMFS_CUSTUID);
+
     // 완료 플래그
     await executeQuery(
       `UPDATE [baroyeon_crm].[dbo].[APPMEMBER] SET TAPMENU7 = '1' WHERE appID = @EMFS_APPID;`,
@@ -2940,11 +2994,13 @@ const EMFS_APP7_SEL = async (req, res) => {
                   WHERE appID = @EMFS_APPID ORDER BY P_Type; `;
     const Params = [{ name: 'EMFS_APPID', type: sql.VarChar, value: EMFS_APPID }];
     const Result = await executeQuery(Query, Params);
+    const PHOTO_AGREE = await readPhotoAgree(EMFS_APPID, req.body?.EMFS_CUSTUID);
     return res.status(200).json({
       RET_STAT: 'success', 
       RET_DESC: '✅ 등록 성공', 
       RET_CODE: '0000', 
-      RET_DATA: Result
+      RET_DATA: Result,
+      PHOTO_AGREE
     });
   } catch (err) {
       console.error(err);
