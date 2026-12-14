@@ -13,7 +13,12 @@ if (!fs.existsSync(SAVE_PATH)) {
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, SAVE_PATH),
-  filename: (req, file, cb) => cb(null, `${uuidv4()}${path.extname(file.originalname)}`),
+  // 임시 저장 폴더가 웹에 열려 있어, 허용 형식이 아닌 파일은 실행될 수 없는 .tmp 로 저장한다.
+  // (거절 안내와 삭제는 컨트롤러가 한다)
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    cb(null, `${uuidv4()}${/^\.(jpg|jpeg|png|gif|pdf)$/.test(ext) ? ext : ".tmp"}`);
+  },
 });
 
 const emfsPhotoUpload = multer({

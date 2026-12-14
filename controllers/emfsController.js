@@ -6,6 +6,7 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const loginLock = require("../middleware/loginLock");
+const { isIntraIp } = require("../middleware/ipAllow");
 require("dotenv").config();
 const { getJwtSecret, JWT_ALGORITHMS, normalizeAppId } = require("../middleware/authMiddleware");
 
@@ -560,7 +561,9 @@ const EMFS_LOGIN = async (req, res) => {
     const nameNorm = String(Emfs_Name).replace(/\s+/g, '');
 
     // 같은 이름+전화번호로 연속 실패하면 잠시 잠근다 (IP를 바꿔가며 하는 대입 공격 방어)
-    const lockLeft = loginLock.lockedFor(nameNorm, phoneRaw);
+    // 이름·번호를 바꿔 가며 대입하는 것도 막는다: 한 IP 의 실패가 많으면 잠시 제한 (통신사 공용 IP 를 고려해 넉넉히)
+    const ipKey = `ip:${req.ip}`;
+    const lockLeft = loginLock.lockedFor(nameNorm, phoneRaw) || loginLock.lockedFor(ipKey, '');
     if (lockLeft > 0) {
       return res.status(200).json({
         RET_DATA: null,
@@ -613,6 +616,7 @@ const EMFS_LOGIN = async (req, res) => {
 
     if (!user) {
       loginLock.recordFail(nameNorm, phoneRaw);
+      loginLock.recordFail(ipKey, '', Number(process.env.EMFS_LOGIN_IP_MAX_FAILS || 50));
       return res.status(200).json({
         RET_DATA: null,
         RET_DESC: "❌ 입력하신 정보와 일치하는 가입회원이 없습니다. 상담 시 등록된 이름·전화번호와 다를 수 있으니 확인 후 다시 시도하시거나, 담당 상담사에게 문의해 주세요.",
@@ -623,17 +627,25 @@ const EMFS_LOGIN = async (req, res) => {
     // ─────────────────────────────────────────
 // 3) 이름+주민번호로 APPMEMBER 조회
 // ─────────────────────────────────────────
-const Query_S = `
+const Query_S = PHONE_DECL + `
 SELECT TOP 1 APPID, TAPMENU1, TAPMENU2, TAPMENU3, TAPMENU4, TAPMENU5, TAPMENU6, TAPMENU7, STEP,
        U_AGREE1, U_AGREE2, U_AGREE3, U_AGREE4,
        U_AGREE6, U_AGREE7, M_DATE_ADD, UNAMESIGN_ADD,
        U_AGREE5, U_AGREE5_DT, INSERT_IP, M_DATE, UNAMESIGN
 FROM [baroyeon_crm].[dbo].APPMEMBER
-WHERE (UNAME = @Uname OR ASSO_IDX = @AssoIdx) AND RIGHT('000000' + LTRIM(RTRIM(REPLACE(JUMIN1, '-', ''))), 6) = @Jumin1
+WHERE (
+        ASSO_IDX = @AssoIdx
+        -- 상담번호가 비어 있는 옛 신청서, 또는 같은 전화번호로 다시 상담 등록된 본인의 신청서만 이름으로 잇는다.
+        -- (이름+생년월일만으로 찾으면 동명이인의 신청서가 열린다)
+        OR (UNAME = @Uname AND (ISNULL(ASSO_IDX, 0) = 0 OR ASSO_IDX IN (
+              SELECT b.aid FROM [baroyeon_crm].[dbo].baro_a001 b WITH (NOLOCK)
+              WHERE b.tel_hand = @FullPhone OR b.cust_tel_hand = @FullPhone)))
+      ) AND RIGHT('000000' + LTRIM(RTRIM(REPLACE(JUMIN1, '-', ''))), 6) = @Jumin1
 ORDER BY APPID DESC
 `;
 
 const juminParams = [
+...params,
 { name: 'Uname', type: sql.VarChar, value: user.uname },
 { name: 'AssoIdx', type: sql.Int, value: user.idx },
 { name: 'Jumin1', type: sql.VarChar, value: birthStr }, // 문자열 비교 - 옛 데이터에 '9109+8' 같은 숫자 아닌 값이 있어 int 비교는 변환 오류가 난다
@@ -752,7 +764,19 @@ if (!user_chk || isCompleted) {
  *   INTRA_SIG : HMAC-SHA256(hex) = HMAC(INTRA_SHARED_SECRET, `${APPID}|${MUID}|${INTRA_TS}`)
  * 시각은 INTRA_LINK_TTL_SEC(기본 600초) 안에서만 유효하다.
  */
-let intraWarned = false;
+// 인트라가 만든 서명 링크인지 확인 (INTRA_SHARED_SECRET 이 없으면 항상 false)
+const isSignedIntraLink = (appId, muid, rawTs, sig) => {
+  const secret = process.env.INTRA_SHARED_SECRET;
+  if (!secret) return false;
+  let ts = Number(rawTs);
+  if (!Number.isFinite(ts)) return false;
+  if (ts < 1e12) ts *= 1000; // 초 단위면 밀리초로
+  if (Math.abs(Date.now() - ts) > Number(process.env.INTRA_LINK_TTL_SEC || 600) * 1000) return false;
+  const exp = Buffer.from(crypto.createHmac('sha256', secret).update(`${appId}|${muid}|${rawTs}`).digest('hex'), 'utf8');
+  const given = Buffer.from(String(sig ?? ''), 'utf8');
+  return given.length === exp.length && crypto.timingSafeEqual(given, exp);
+};
+
 const INTRA_LOGIN = async (req, res) => {
   try {
     const { EMFS_APPID, INTRA_MUID, INTRA_TS, INTRA_SIG } = req.body || {};
@@ -763,28 +787,11 @@ const INTRA_LOGIN = async (req, res) => {
       return res.status(200).json({ RET_DATA: null, RET_DESC: "❌ 잘못된 접근이니다.", RET_CODE: "1001" });
     }
 
-    const intraSecret = process.env.INTRA_SHARED_SECRET;
-    if (intraSecret) {
-      let ts = Number(INTRA_TS);
-      if (!Number.isFinite(ts)) {
-        return res.status(200).json({ RET_DATA: null, RET_DESC: "❌ 잘못된 접근이니다.", RET_CODE: "4010" });
-      }
-      if (ts < 1e12) ts *= 1000; // 초 단위면 밀리초로
-      const ttl = Number(process.env.INTRA_LINK_TTL_SEC || 600) * 1000;
-      if (Math.abs(Date.now() - ts) > ttl) {
-        return res.status(200).json({ RET_DATA: null, RET_DESC: "❌ 만료된 링크입니다. 인트라에서 다시 열어 주세요.", RET_CODE: "4011" });
-      }
-      const expected = crypto.createHmac('sha256', intraSecret)
-        .update(`${rawAppId}|${rawMuid}|${INTRA_TS}`).digest('hex');
-      const given = Buffer.from(String(INTRA_SIG ?? ''), 'utf8');
-      const exp = Buffer.from(expected, 'utf8');
-      if (given.length !== exp.length || !crypto.timingSafeEqual(given, exp)) {
-        console.warn(`⚠️ [INTRA_LOGIN] 서명 불일치 appid=${rawAppId} ip=${req.ip}`);
-        return res.status(200).json({ RET_DATA: null, RET_DESC: "❌ 잘못된 접근이니다.", RET_CODE: "4012" });
-      }
-    } else if (!intraWarned) {
-      intraWarned = true;
-      console.warn("⚠️ [INTRA_LOGIN] INTRA_SHARED_SECRET 미설정 — 서명 검증 없이 동작 중입니다. 운영 환경에서는 설정을 권장합니다.");
+    // 토큰은 "서명이 맞는 링크" 또는 "사내 IP" 중 하나일 때만 발급한다. 둘 다 아니면 거절(기본 차단).
+    // 사내에서 쓰는 기존 인트라 링크는 그대로 열린다. 지사 IP 는 .env 의 INTRA_ALLOWED_IPS 에 추가한다.
+    if (!isIntraIp(req.ip) && !isSignedIntraLink(rawAppId, rawMuid, INTRA_TS, INTRA_SIG)) {
+      console.warn(`⚠️ [INTRA_LOGIN] 차단 appid=${rawAppId} ip=${req.ip}`);
+      return res.status(200).json({ RET_DATA: null, RET_DESC: "❌ 사내에서만 열 수 있는 링크입니다. 전산팀에 문의해 주세요.", RET_CODE: "4013" });
     }
 
     // 존재하는 매칭폼인지 확인 (없는 APPID 로 토큰이 발급되지 않게)
@@ -798,6 +805,7 @@ const INTRA_LOGIN = async (req, res) => {
     }
 
     const AccessToken = signEmfsToken(found[0].APPID, process.env.EMFS_INTRA_TOKEN_EXPIRES || "4h");
+    console.log(`ℹ️ [INTRA_LOGIN] 발급 appid=${found[0].APPID} muid=${rawMuid} ip=${req.ip}`);
 
     return res.status(200).json({
       RET_DATA: { AccessToken, APPID: found[0].APPID, STEPS: '1' },
@@ -1247,6 +1255,21 @@ const EMFS_APP1 = async (req, res) => {
       }
     }
 
+    /* 셀프인터뷰(나의 매력·취미) - 본인소개에서 입력한다. 값이 넘어온 경우에만 저장한다. */
+    if (EMFS_ITEMSCONTAINER.My_Str1 !== undefined || EMFS_ITEMSCONTAINER.My_Str3 !== undefined) {
+      await executeQuery(`
+        IF NOT EXISTS (SELECT 1 FROM [baroyeon_crm].[dbo].[APPMEMBERPROFILE3] WHERE appID = @EMFS_APPID)
+          INSERT INTO [baroyeon_crm].[dbo].[APPMEMBERPROFILE3] (appID) VALUES (@EMFS_APPID);
+        UPDATE [baroyeon_crm].[dbo].[APPMEMBERPROFILE3]
+          SET my_Str1 = ISNULL(@My_Str1, my_Str1), my_Str3 = ISNULL(@My_Str3, my_Str3)
+        WHERE appID = @EMFS_APPID;
+      `, [
+        { name: 'EMFS_APPID', type: sql.VarChar, value: EMFS_APPID },
+        { name: 'My_Str1', type: sql.VarChar, value: EMFS_ITEMSCONTAINER.My_Str1 ?? null },
+        { name: 'My_Str3', type: sql.VarChar, value: EMFS_ITEMSCONTAINER.My_Str3 ?? null },
+      ]);
+    }
+
     const MemUpdateChk = `
       UPDATE [baroyeon_crm].[dbo].[APPMEMBER] 
         SET sex = @Gender, married = @Married, foreign_country = @Country, TAPMENU1 = '1'
@@ -1298,8 +1321,10 @@ const EMFS_APP1_SEL = async (req, res) => {
         A.Ancestral, A.Army, A.Army_Etc, A.Birthday, A.Birth_type, B.Jumin1, A.Blood, A.Blood_Etc, A.Drinking, A.Email, A.Glasses, 
         A.Height_Txt, A.Live_Together, A.Problem_Chk, A.Religion, A.Religion_Str, A.Smoking, 
         A.Tel_Etc_A, A.Tel_Etc_B, A.Tel_Hand, A.Tel_Etc_C, A.Tel_Hope_Mem, A.Tel_Hope_Mem_Etc, A.Weight_Txt,
-        B.Uname, B.Sex, B.Married, B.Foreign_Type, B.Foreign_Country
+        B.Uname, B.Sex, B.Married, B.Foreign_Type, B.Foreign_Country,
+        P3.my_Str1 AS My_Str1, P3.my_Str3 AS My_Str3
       FROM [baroyeon_crm].[dbo].[APPMEMBERPROFILE1] AS A LEFT JOIN [baroyeon_crm].[dbo].[APPMEMBER] AS B ON A.APPID = B.APPID
+      LEFT JOIN [baroyeon_crm].[dbo].[APPMEMBERPROFILE3] AS P3 ON P3.appID = A.APPID
       WHERE A.APPID = @EMFS_APPID
     `;
 
@@ -2689,9 +2714,9 @@ const EMFS_APP6 = async (req, res) => {
     const UpdateSql = `
       UPDATE [baroyeon_crm].[dbo].[APPMEMBERPROFILE3]
         SET
-          my_Str1				    = @My_Str1,
+          my_Str1 = ISNULL(@My_Str1, my_Str1),
           my_Str2				    = @My_Str2,
-          my_Str3				    = @My_Str3,
+          my_Str3 = ISNULL(@My_Str3, my_Str3),
           my_Str4				    = @My_Str4,			
           my_Str5				    = @My_Str5,
           my_interest1		  = @My_Interest1,
@@ -2706,7 +2731,7 @@ const EMFS_APP6 = async (req, res) => {
 
     const InsertSql = `
       INSERT INTO [baroyeon_crm].[dbo].[APPMEMBERPROFILE3] (
-        appID
+        appID,
         my_Str1, my_Str2, my_Str3, my_Str4, my_Str5,
         my_interest1, my_interest2, my_interest4, my_interest5,
         my_interest5_etc, my_interest7_etc, my_interest8_etc, my_interest9_etc
@@ -2950,7 +2975,7 @@ const EMFS_APP7 = async (req, res) => {
     }
 
     // 사진 공개 동의
-    await savePhotoAgree(EMFS_APPID, EMFS_ITEMSCONTAINER?.Photo_Agree, req.body?.EMFS_CUSTUID);
+    await savePhotoAgree(EMFS_APPID, EMFS_ITEMSCONTAINER?.Photo_Agree);
 
     // 완료 플래그
     await executeQuery(
@@ -2994,7 +3019,7 @@ const EMFS_APP7_SEL = async (req, res) => {
                   WHERE appID = @EMFS_APPID ORDER BY P_Type; `;
     const Params = [{ name: 'EMFS_APPID', type: sql.VarChar, value: EMFS_APPID }];
     const Result = await executeQuery(Query, Params);
-    const PHOTO_AGREE = await readPhotoAgree(EMFS_APPID, req.body?.EMFS_CUSTUID);
+    const PHOTO_AGREE = await readPhotoAgree(EMFS_APPID);
     return res.status(200).json({
       RET_STAT: 'success', 
       RET_DESC: '✅ 등록 성공', 
@@ -3157,7 +3182,7 @@ const EMFS_REOPEN = async (req, res) => {
     const appId = normalizeAppId(rawAppId);
     const found = await executeQuery(
       `SELECT TOP 1 APPID, STEP FROM [baroyeon_crm].[dbo].APPMEMBER WHERE APPID = @APPID`,
-      [{ name: APPID, type: sql.VarChar, value: appId }]
+      [{ name: 'APPID', type: sql.VarChar, value: appId }]
     );
     if (!found || found.length === 0) {
       return res.status(404).json({ RET_DATA: null, RET_DESC: "❌ 해당 매칭폼을 찾을 수 없습니다.", RET_CODE: "2000" });
@@ -3165,7 +3190,7 @@ const EMFS_REOPEN = async (req, res) => {
 
     await executeQuery(
       `UPDATE [baroyeon_crm].[dbo].APPMEMBER SET STEP = '0' WHERE APPID = @APPID`,
-      [{ name: APPID, type: sql.VarChar, value: appId }]
+      [{ name: 'APPID', type: sql.VarChar, value: appId }]
     );
     console.warn(`ℹ️ [EMFS_REOPEN] appid=${appId} muid=${rawMuid} prevStep=${found[0].STEP} ip=${req.ip}`);
 

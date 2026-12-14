@@ -1,3 +1,4 @@
+const fs = require("fs");
 const jwt = require("jsonwebtoken");
 require("dotenv").config();
 
@@ -111,8 +112,14 @@ const APPID_KEYS = ["EMFS_APPID", "APPID", "AppId", "AppID"];
 
 const normalizeAppId = (v) => String(v ?? "").trim().padStart(6, "0");
 
+// 거부한 요청에 딸려 온 업로드 파일은 디스크에 남기지 않는다.
+const dropUploads = (req) => {
+  for (const f of req.files || []) if (f.path) fs.unlink(f.path, () => {});
+};
+
 const enforceOwnApp = (req, res, next) => {
   if (!req.user || !req.user.APPID) {
+    dropUploads(req);
     return res.status(403).json({ error: "❌ 권한이 없습니다.", RET_DATA: {}, RET_CODE: "0003" });
   }
   const ownId = normalizeAppId(req.user.APPID);
@@ -123,6 +130,7 @@ const enforceOwnApp = (req, res, next) => {
       const v = src[key];
       if (v === undefined || v === null || v === "") continue;
       if (typeof v === "object" || normalizeAppId(v) !== ownId) {
+        dropUploads(req);
         console.warn(`⚠️ [IDOR 차단] token.APPID=${ownId} 요청 ${key}=${JSON.stringify(v)} ip=${req.ip} ${req.originalUrl}`);
         return res.status(403).json({
           RET_DESC: "❌ 본인의 정보만 접근할 수 있습니다.",

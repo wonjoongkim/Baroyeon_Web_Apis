@@ -41,7 +41,7 @@ function lockedFor(name, phone) {
   return left > 0 ? left : 0;
 }
 
-function recordFail(name, phone) {
+function recordFail(name, phone, maxFails = MAX_FAILS) {
   const now = Date.now();
   if (store.size >= MAX_KEYS) prune(now);
   if (store.size >= MAX_KEYS) return; // 그래도 가득 차면 기록 생략(메모리 보호)
@@ -49,7 +49,7 @@ function recordFail(name, phone) {
   let v = store.get(k);
   if (!v || now - v.first > WINDOW_MS) v = { fails: 0, first: now, lockedUntil: 0 };
   v.fails += 1;
-  if (v.fails >= MAX_FAILS) v.lockedUntil = now + WINDOW_MS;
+  if (v.fails >= maxFails) v.lockedUntil = now + WINDOW_MS;
   store.set(k, v);
   return v.fails;
 }

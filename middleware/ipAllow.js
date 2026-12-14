@@ -33,4 +33,23 @@ const internalOnly = (req, res, next) => {
   });
 };
 
-module.exports = { internalOnly };
+// E-매칭폼 인트라 링크(INTRA_LOGIN)용 사내 IP. 위 목록(본사)에 아래 지사 IP 를 더한다.
+// 새 IP 는 .env 의 INTRA_ALLOWED_IPS(쉼표 구분)로도 추가할 수 있다. 폐기된 IP 는 여기서 지운다.
+const BRANCH_IPS = [
+  '125.186.108.186', // 충청지사 (2025-12-23)
+  '119.204.76.116',  // 충청 이병현 (2026-01-27)
+  '59.27.116.9',     // 충청 이병현 (2026-03-17)
+  '116.46.159.244',  // 호남지사 (2026-03-19)
+  '112.221.35.218',  // 호남지사 (2026-11-30)
+  '115.93.46.238',   // 수원 (2026-06-02)
+  '125.246.96.166',  // 부산 (2026-11-25)
+  '112.216.89.226',  // 대구 (2026-12-08)
+];
+const intraAllowed = new Set([
+  ...allowed,
+  ...BRANCH_IPS,
+  ...String(process.env.INTRA_ALLOWED_IPS || '').split(',').map(normalize).filter(Boolean),
+]);
+const isIntraIp = (ip) => intraAllowed.has(normalize(ip));
+
+module.exports = { internalOnly, isIntraIp };

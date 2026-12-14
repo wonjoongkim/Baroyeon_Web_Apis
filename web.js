@@ -36,7 +36,9 @@ const PORT = process.env.PORT || 8585;
 // 환경변수는 항상 문자열로 들어오는데, express는 문자열 'true'를 IP 목록으로
 // 해석해 기동 자체가 실패한다. 여기서 타입을 맞춰 준다.
 function parseTrustProxy(raw) {
-  if (raw === undefined || raw === null || raw === '') return 1;
+  // 기본은 'loopback' - 같은 장비의 IIS(ARR)가 넘긴 X-Forwarded-For 만 믿는다.
+  // (1 이면 8585 포트로 직접 접속한 사람이 헤더로 사내 IP 를 사칭할 수 있다)
+  if (raw === undefined || raw === null || raw === '') return 'loopback';
   const v = String(raw).trim();
   if (v.toLowerCase() === 'true') return true;
   if (v.toLowerCase() === 'false') return false;
