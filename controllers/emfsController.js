@@ -1,5 +1,44 @@
-const { executeQuery } = require("../server/database");
 const sql = require("mssql");
+const { executeQuery: runQuery } = require("../server/database");
+
+/* 매칭폼 테이블에는 NULL 을 받지 않는 칸(기본값 0 또는 '')이 많다. 비워 둔 항목을 NULL 로 보내면 DB 오류 515 로
+   저장 전체가 실패하므로, 그때만 비워 둔 값을 기본값(글자 '', 숫자 0)으로 바꿔 한 번 더 실행한다.
+   정상으로 저장되던 요청은 달라지지 않는다. */
+async function executeQuery(query, params = []) {
+  try {
+    return await runQuery(query, params);
+  } catch (err) {
+    if (err?.number !== 515) throw err;
+    const filled = params.map((p) => {
+      if (p.value !== null && p.value !== undefined) return p;
+      const type = p.type?.type ?? p.type;
+      return { ...p, value: type === sql.Int || type === sql.TinyInt || type === sql.SmallInt ? 0 : '' };
+    });
+    console.warn(`[EMFS] 빈 값을 기본값으로 바꿔 다시 저장합니다: ${err.message}`);
+    return runQuery(query, filled);
+  }
+}
+
+/* 지우고 다시 넣는 저장을 한 번에 처리한다. 하나라도 실패하면 전부 되돌려서 기존 내용이 남는다.
+   행마다 매개변수 이름 뒤에 번호를 붙여 한 묶음의 SQL 로 만든다. */
+async function replaceRows(deleteSql, deleteParams, insertSql, rows) {
+  const params = [...deleteParams];
+  const inserts = rows.map((row, i) => {
+    let text = insertSql;
+    row.forEach((p) => {
+      text = text.replace(new RegExp(`@${p.name}\\b`, 'g'), `@${p.name}_${i}`);
+      params.push({ ...p, name: `${p.name}_${i}` });
+    });
+    return text;
+  });
+  await executeQuery(`
+    SET XACT_ABORT ON;
+    BEGIN TRAN;
+    ${deleteSql}
+    ${inserts.join('\n')}
+    COMMIT TRAN;
+  `, params);
+}
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const path = require("path");
@@ -1088,6 +1127,8 @@ const EMFS_APP1 = async (req, res) => {
     return parts.length ? parts.join('-') : null;
   }
 
+  let step = '준비'; // 어느 저장에서 실패했는지 (오류 안내에 함께 보여 준다)
+
   try {
     const { EMFS_APPID, EMFS_ITEMSCONTAINER } = req.body || {};
 
@@ -1120,6 +1161,7 @@ const EMFS_APP1 = async (req, res) => {
     const telHope  = buildPhone(Tel_Hope1, Tel_Hope2, Tel_Hope3);
 
     // 존재 여부 확인
+    step = '기본정보';
     const QueryChk = ` SELECT 1 FROM [baroyeon_crm].[dbo].[APPMEMBERPROFILE1] WHERE appID = @EMFS_APPID `;
     const Params_Chk = { name: 'EMFS_APPID', type: sql.VarChar, value: EMFS_APPID };
     const Chk_Result = await executeQuery(QueryChk, [Params_Chk]);
@@ -1244,6 +1286,10 @@ const EMFS_APP1 = async (req, res) => {
       { name: 'Weight_Txt',         type: sql.VarChar,  value: Weight_Txt ?? null },
     ];
 
+    /* 비워 둔 글자 항목(본적·직장주소, 부모 연락처 등)은 NULL 이 아니라 빈 문자열로 저장한다.
+       NULL 을 받지 않는 칸이 있어, 처음 작성하는 신청서가 DB 오류 515 로 저장되지 않았다. */
+    params.forEach((p) => { if (p.type === sql.VarChar && p.value === null) p.value = ''; });
+
     try {
       await executeQuery(QueryApp, params);
     } catch (e) {
@@ -1255,6 +1301,7 @@ const EMFS_APP1 = async (req, res) => {
       }
     }
 
+    step = '셀프인터뷰';
     /* 셀프인터뷰(나의 매력·취미) - 본인소개에서 입력한다. 값이 넘어온 경우에만 저장한다. */
     if (EMFS_ITEMSCONTAINER.My_Str1 !== undefined || EMFS_ITEMSCONTAINER.My_Str3 !== undefined) {
       await executeQuery(`
@@ -1270,6 +1317,7 @@ const EMFS_APP1 = async (req, res) => {
       ]);
     }
 
+    step = '하시는일';
     /* 하시는일 - 경제력/직업과 같은 APPMEMBERPROFILE2.job_name 에 둔다(정회원 화면이 이 값을 끌어간다).
        값이 넘어온 경우에만 저장하고, 빈 값 때문에 새 행을 만들지는 않는다. */
     if (EMFS_ITEMSCONTAINER.Job_Name !== undefined) {
@@ -1284,6 +1332,7 @@ const EMFS_APP1 = async (req, res) => {
       ]);
     }
 
+    step = '회원상태';
     const MemUpdateChk = `
       UPDATE [baroyeon_crm].[dbo].[APPMEMBER] 
         SET sex = @Gender, married = @Married, foreign_country = @Country, TAPMENU1 = '1'
@@ -1304,10 +1353,11 @@ const EMFS_APP1 = async (req, res) => {
       RET_CODE: '0000',
     });
   } catch (err) {
-    console.error('본인소개 등록 중 오류 발생:', err);
+    console.error(`본인소개 등록 중 오류 발생 [${step}]:`, err);
     return res.status(500).json({
       RET_DATA: null,
-      RET_DESC: '❌ 서버 오류 발생',
+      // 저장 위치와 DB 오류 번호만 알려 준다 (오류 문장은 서버 로그에만 남긴다)
+      RET_DESC: `❌ 서버 오류 발생 [${step}${err?.number ? ` / DB ${err.number}` : ''}]`,
       RET_CODE: '1000',
     });
   }
@@ -1658,6 +1708,8 @@ const EMFS_APP2_SEL = async (req, res) => {
         nlive_type, nlive_etc, passets, passets2, passets2_etc, passets3, passets4
       FROM [baroyeon_crm].[dbo].[APPMEMBERPROFILE2] 
       WHERE APPID = @EMFS_APPID
+        -- 2번 탭을 저장한 적 없는 행(하시는일·학력 저장으로 먼저 생긴 행)은 DB 기본값이 미리 선택돼 보이지 않게 제외한다
+        AND NOT (ISNULL(job_code1, '') = '' AND ISNULL(income1, '') = '' AND ISNULL(job_name1, '') = '' AND ISNULL(job_chk1, 0) = 0)
     `;
 
     const params = [{ name: 'EMFS_APPID', type: sql.VarChar(64), value: EMFS_APPID }];
@@ -1801,21 +1853,18 @@ const EMFS_APP3 = async (req, res) => {
       ];
       await executeQuery(QueryApp, params);
 
-      // 학력 등록된 DATA 삭제
-      const DeleteSql = ` DELETE FROM [baroyeon_crm].[dbo].[APPMEMBERPROFILE2_SCHOOL] WHERE appID = @EMFS_APPID; `;
-      const paramsD = [{ name: 'EMFS_APPID', type: sql.VarChar, value: EMFS_APPID }];
-      await executeQuery(DeleteSql, paramsD);
-
-      // 학력 등록 Educations수량 만큼 INSERT
+      // 학력 삭제와 등록을 한 번에 처리한다 (중간에 실패하면 기존 학력이 그대로 남는다)
       const SQuery = ` INSERT INTO [baroyeon_crm].[dbo].[APPMEMBERPROFILE2_SCHOOL] (
         appID, uid, sch_code, sch_eYear, sch_etc, sch_grad, sch_location, sch_major, sch_name, sch_sYear
       ) VALUES (
         @EMFS_APPID, 0, @Sch_Code, @Sch_EYear, @Sch_Etc, @Sch_Grad, @Sch_Location, @Sch_Specialty, @Sch_Name, @Sch_SYear
       ); `;
 
-      for (const edu of Educations || []) {
-        await executeQuery(SQuery, [
-          { name: 'EMFS_APPID',   type: sql.VarChar, value: EMFS_APPID },
+      await replaceRows(
+        `DELETE FROM [baroyeon_crm].[dbo].[APPMEMBERPROFILE2_SCHOOL] WHERE appID = @EMFS_APPID;`,
+        [{ name: 'EMFS_APPID', type: sql.VarChar, value: EMFS_APPID }],
+        SQuery,
+        (Educations || []).map((edu) => [
           { name: 'Sch_Code',     type: sql.VarChar, value: edu?.Sch_Code },
           { name: 'Sch_EYear',    type: sql.VarChar, value: edu?.Sch_EYear },
           { name: 'Sch_Etc',      type: sql.VarChar, value: edu?.Sch_Etc },
@@ -1824,8 +1873,8 @@ const EMFS_APP3 = async (req, res) => {
           { name: 'Sch_Specialty',    type: sql.VarChar, value: edu?.Sch_Specialty },
           { name: 'Sch_Name',     type: sql.VarChar, value: edu?.Sch_Name },
           { name: 'Sch_SYear',    type: sql.VarChar, value: edu?.Sch_SYear },
-        ]);
-      }
+        ]),
+      );
 
     const MemUpdateChk = `
       UPDATE [baroyeon_crm].[dbo].[APPMEMBER]
