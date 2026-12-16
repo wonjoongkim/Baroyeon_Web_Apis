@@ -1270,6 +1270,20 @@ const EMFS_APP1 = async (req, res) => {
       ]);
     }
 
+    /* 하시는일 - 경제력/직업과 같은 APPMEMBERPROFILE2.job_name 에 둔다(정회원 화면이 이 값을 끌어간다).
+       값이 넘어온 경우에만 저장하고, 빈 값 때문에 새 행을 만들지는 않는다. */
+    if (EMFS_ITEMSCONTAINER.Job_Name !== undefined) {
+      await executeQuery(`
+        IF EXISTS (SELECT 1 FROM [baroyeon_crm].[dbo].[APPMEMBERPROFILE2] WHERE appID = @EMFS_APPID)
+          UPDATE [baroyeon_crm].[dbo].[APPMEMBERPROFILE2] SET job_name = @Job_Name WHERE appID = @EMFS_APPID;
+        ELSE IF @Job_Name <> ''
+          INSERT INTO [baroyeon_crm].[dbo].[APPMEMBERPROFILE2] (appID, job_name) VALUES (@EMFS_APPID, @Job_Name);
+      `, [
+        { name: 'EMFS_APPID', type: sql.VarChar, value: EMFS_APPID },
+        { name: 'Job_Name', type: sql.VarChar(50), value: String(EMFS_ITEMSCONTAINER.Job_Name ?? '').trim().slice(0, 25) },
+      ]);
+    }
+
     const MemUpdateChk = `
       UPDATE [baroyeon_crm].[dbo].[APPMEMBER] 
         SET sex = @Gender, married = @Married, foreign_country = @Country, TAPMENU1 = '1'
@@ -1322,9 +1336,11 @@ const EMFS_APP1_SEL = async (req, res) => {
         A.Height_Txt, A.Live_Together, A.Problem_Chk, A.Religion, A.Religion_Str, A.Smoking, 
         A.Tel_Etc_A, A.Tel_Etc_B, A.Tel_Hand, A.Tel_Etc_C, A.Tel_Hope_Mem, A.Tel_Hope_Mem_Etc, A.Weight_Txt,
         B.Uname, B.Sex, B.Married, B.Foreign_Type, B.Foreign_Country,
-        P3.my_Str1 AS My_Str1, P3.my_Str3 AS My_Str3
+        P3.my_Str1 AS My_Str1, P3.my_Str3 AS My_Str3,
+        P2.job_name AS Job_Name
       FROM [baroyeon_crm].[dbo].[APPMEMBERPROFILE1] AS A LEFT JOIN [baroyeon_crm].[dbo].[APPMEMBER] AS B ON A.APPID = B.APPID
       LEFT JOIN [baroyeon_crm].[dbo].[APPMEMBERPROFILE3] AS P3 ON P3.appID = A.APPID
+      LEFT JOIN [baroyeon_crm].[dbo].[APPMEMBERPROFILE2] AS P2 ON P2.appID = A.APPID
       WHERE A.APPID = @EMFS_APPID
     `;
 
