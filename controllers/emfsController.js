@@ -1708,8 +1708,21 @@ const EMFS_APP2_SEL = async (req, res) => {
         nlive_type, nlive_etc, passets, passets2, passets2_etc, passets3, passets4
       FROM [baroyeon_crm].[dbo].[APPMEMBERPROFILE2] 
       WHERE APPID = @EMFS_APPID
-        -- 2번 탭을 저장한 적 없는 행(하시는일·학력 저장으로 먼저 생긴 행)은 DB 기본값이 미리 선택돼 보이지 않게 제외한다
-        AND NOT (ISNULL(job_code1, '') = '' AND ISNULL(income1, '') = '' AND ISNULL(job_name1, '') = '' AND ISNULL(job_chk1, 0) = 0)
+        -- 2번 탭 항목이 하나도 없는 행(하시는일·학력 저장으로 먼저 생긴 행)만 제외한다. DB 기본값이 미리 선택돼 보이지 않게 하려는 것.
+        -- 항목이 하나라도 있으면 내려준다(빈 화면에서 다시 저장하면 기존 내용이 덮어써진다).
+        AND (COALESCE(NULLIF(job_code1, ''), NULLIF(job_code2, ''), NULLIF(job_dept1, ''), NULLIF(job_dept2, ''),
+                      NULLIF(job_desc, ''), NULLIF(job_emp1, ''), NULLIF(job_emp2, ''), NULLIF(job_join1, ''),
+                      NULLIF(job_join2, ''), NULLIF(job_location1, ''), NULLIF(job_location2, ''), NULLIF(job_name1, ''),
+                      NULLIF(job_name2, ''), NULLIF(job_part1, ''), NULLIF(job_part2, ''), NULLIF(job_position1, ''),
+                      NULLIF(job_position2, ''), NULLIF(job_term1, ''), NULLIF(job_term2, ''), NULLIF(job_type1, ''),
+                      NULLIF(job_type2, ''), NULLIF(income1, ''), NULLIF(income1_desc, ''), NULLIF(income2_desc, ''),
+                      NULLIF(assets2_etc, ''), NULLIF(assets3, ''), NULLIF(assets4, ''), NULLIF(passets2_etc, ''),
+                      NULLIF(passets3, ''), NULLIF(passets4, ''), NULLIF(car_name, ''), NULLIF(com_etc, ''),
+                      NULLIF(home_etc, ''), NULLIF(live2, ''), NULLIF(live2_etc, ''), NULLIF(nlive_etc, ''),
+                      NULLIF(NULLIF(assets2, ''), '0'), NULLIF(NULLIF(passets2, ''), '0'), NULLIF(NULLIF(home_pyeong, ''), '0')) IS NOT NULL
+             OR ISNULL(job_chk1, 0) <> 0 OR ISNULL(job_chk2, 0) <> 0 OR ISNULL(income2, 0) <> 0 OR ISNULL(income_type1, 0) <> 0
+             OR ISNULL(income_type2, 0) <> 0 OR ISNULL(assets, 0) <> 0 OR ISNULL(passets, 0) <> 0 OR ISNULL(car, 0) <> 0
+             OR ISNULL(com_type, 0) <> 0 OR ISNULL(home_type, 0) <> 0 OR ISNULL(nlive_type, 0) <> 0)
     `;
 
     const params = [{ name: 'EMFS_APPID', type: sql.VarChar(64), value: EMFS_APPID }];
