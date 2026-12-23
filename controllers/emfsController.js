@@ -1939,7 +1939,7 @@ const EMFS_APP3_SEL = async (req, res) => {
     const SQuery = ` SELECT
       Sch_Code, Sch_EYear, Sch_Etc, Sch_Grad, Sch_Location, Sch_Major as Sch_Specialty, Sch_Name, Sch_SYear
     FROM [baroyeon_crm].[dbo].[APPMEMBERPROFILE2_SCHOOL] 
-    WHERE APPID = @EMFS_APPID  ORDER BY Sch_Code ASC 
+    WHERE APPID = @EMFS_APPID  ORDER BY Sch_Code ASC, Sch_Idx ASC   -- 같은 구분(대학교를 두 곳 다닌 경우)은 입력한 순서대로
   `;
 
     const params = [{ name: 'EMFS_APPID', type: sql.VarChar, value: EMFS_APPID }];
